@@ -1,12 +1,13 @@
 # 8086 Games
 
-Small DOS games written in **8086 assembly**, based on the "8086 Assembly – Pong" tutorial series by Programming Dimension.
+Small DOS games written in **8086 assembly**. Galaxian is a variant of Pong: it keeps the continuous movement, the bouncing at the edges and the collision detection, but turns them into a space shooter.
 
 | File | Description |
 |------|-------------|
-| `pong.asm` | Pong, built by following the tutorial (parts 1 to 22) |
-| `galaxian.asm` | **Final exam project**: Galaxian, a Pong variant built on `pong.asm` |
-| `galaxian_v2.asm` | Galaxian with extra small features (pause, lives, high score...) |
+| `galaxian.asm` | **Final project**: Galaxian, built from `pong.asm` |
+| `pong.asm` | The Pong game it is based on |
+
+![Gameplay](screenshots/gameplay.png)
 
 ## Tools used
 
@@ -20,7 +21,7 @@ Small DOS games written in **8086 assembly**, based on the "8086 Assembly – Po
 
 ## How to assemble and run
 
-1. Put the `.asm` files, `MASM.EXE` and `LINK.EXE` in one folder.
+1. Put `galaxian.asm`, `MASM.EXE` and `LINK.EXE` in one folder.
 2. Open DOSBox and type the following, replacing the path with your own folder:
 
 ```
@@ -32,16 +33,14 @@ link galaxian;
 galaxian
 ```
 
-For the other versions, replace `galaxian` with `galaxian_v2` or `pong`.
+To run the Pong, replace `galaxian` with `pong`.
 
 **Emulator settings**
 
 - **CPU speed:** 3000 cycles (`Ctrl+F11` slower, `Ctrl+F12` faster, or `cycles=3000` in the DOSBox config file).
 - **Sound volume:** `mixer spkr 500` raises the PC Speaker volume, which is very low by default in DOSBox. The program can only turn the speaker on and off; the volume is set by DOSBox.
 
-## Galaxian (`galaxian.asm`)
-
-### Controls
+## Controls
 
 | Where | Key | Action |
 |-------|-----|--------|
@@ -49,29 +48,25 @@ For the other versions, replace `galaxian` with `galaxian_v2` or `pong`.
 | Main menu | `E` | Exit to DOS |
 | Game | `A` / `D` or arrows | Move left / right |
 | Game | `Space` | Fire |
+| Game | `P` | Pause |
+| Pause | `P` / `E` | Continue / back to main menu |
 | Game over | `R` | Play again |
 | Game over | `E` | Back to main menu |
 
-### Modifications implemented (from Pong)
+## Modifications implemented (from Pong)
 
 - **CGA graphics:** video mode `04h` (320×200, 4 colors, palette 1: cyan, magenta, white) instead of mode `13h`.
 - **Player ship** at the bottom that moves left/right (the left paddle turned sideways) and **fires upward** (the ball turned into a bullet).
 - **Two rows of 6 enemies** that move laterally, **bounce at the edges** (like the ball, with `NEG`) and move down 8 pixels on each bounce.
-- **Collision detection** (AABB, same 4 comparisons as the tutorial) between the bullet and each enemy, and between the enemy bullet and the ship.
+- **Collision detection** (AABB, 4 comparisons) between the bullet and each enemy, and between the enemy bullet and the ship.
 - **Enemy fire:** one alive enemy at a time shoots a bullet downward.
-- **Score:** 10 points per enemy, shown as a 4-digit counter (`SCORE: 0000`).
+- **Score:** shown as a 4-digit counter (`SCORE: 0000`).
 - **Waves:** when all enemies are destroyed they come back faster (`WAVE: n`).
-- **Game over** when an enemy reaches the bottom or the ship is hit.
-- **PC Speaker sound effects:** shoot, enemy destroyed, wave cleared and game over (4 different sounds).
-- **Title/menu screen** and **game over screen with the final score**, reused from the Pong tutorial.
+- **Game over** when an enemy reaches the bottom or the player runs out of lives.
+- **PC Speaker sound effects:** shoot, enemy destroyed, formation bounce, life lost, wave cleared and game over.
+- **Title/menu screen** and **game over screen with the final score**.
 
-### Reused from the Pong tutorial
-
-Pixel drawing (`INT 10h`, `0Ch`), keyboard input (`INT 16h`), timing with the system clock (`INT 21h`, `2Ch`), AABB collisions, text display (`INT 21h`, `09h`), number to ASCII (`+30h`), and game states (main menu, playing, game over).
-
-## Galaxian v2 (`galaxian_v2.asm`)
-
-Everything from `galaxian.asm`, plus these small features (marked `[V2]` in the code comments):
+### Extra features
 
 - **Pause menu:** `P` pauses the game; `P` continues and `E` goes back to the main menu.
 - **Points by row:** top row enemies (magenta) are worth 20 points, bottom row (cyan) 10 points.
@@ -79,9 +74,16 @@ Everything from `galaxian.asm`, plus these small features (marked `[V2]` in the 
 - **Last enemies move faster:** the formation speeds up when only 3 enemies are left, and again with 1 left.
 - **Enemy bullet speeds up** on every new wave.
 - **3 lives:** when hit, the ship returns to the center and **blinks for about 2 seconds**, during which it can't be hit (`LIVES: n` on screen).
-- **Session high score:** the best score is shown in the main menu and on the game over screen, with a `NEW HIGH SCORE!` message when beaten. It is kept in memory and resets when the program exits.
-- **Louder sound effects:** higher frequencies and longer durations.
+- **Session high score:** shown in the main menu and on the game over screen, with a `NEW HIGH SCORE!` message when beaten. It is kept in memory and resets when the program exits.
+
+| Main menu | Game over |
+|-----------|-----------|
+| ![Main menu](screenshots/main_menu.png) | ![Game over](screenshots/game_over.png) |
+
+### Reused from Pong
+
+Pixel drawing (`INT 10h`, `0Ch`), keyboard input (`INT 16h`), timing with the system clock (`INT 21h`, `2Ch`), AABB collisions, text display (`INT 21h`, `09h`), number to ASCII (`+30h`), and game states (main menu, playing, game over).
 
 ## Pong (`pong.asm`)
 
-The original tutorial game: two paddles, single player vs AI (`S`) or two players (`M`). Left paddle `W`/`S`, right paddle `O`/`L`. First to 5 points wins.
+Two paddles, single player vs AI (`S`) or two players (`M`). Left paddle `W`/`S`, right paddle `O`/`L`. First to 5 points wins.

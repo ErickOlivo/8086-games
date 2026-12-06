@@ -12,9 +12,16 @@ DATA SEGMENT PARA 'DATA'
 	GAME_ACTIVE DB 1						;is the game active? (1 -> Yes, 0 -> No (game over))
 	EXITING_GAME DB 0						;is the player exiting the game? (1 -> Yes, 0 -> No)
 	CURRENT_SCENE DB 0						;the index of the current scene (0 -> main menu, 1 -> game)
+	GAME_PAUSED DB 0						;is the game paused? (1 -> Yes, 0 -> No)               [V2]
 
 	TEXT_SCORE DB 'SCORE: 0000','$'			;text with the score (the digits are at positions 7, 8, 9 and 10)
 	TEXT_WAVE DB 'WAVE: 1','$'				;text with the current wave (the digit is at position 6)
+	TEXT_LIVES DB 'LIVES: 3','$'			;text with the lives left (the digit is at position 7)  [V2]
+	TEXT_HIGH_SCORE DB 'HI-SCORE: 0000','$'	;best score of the session (digits at positions 10 to 13) [V2]
+	TEXT_NEW_HIGH_SCORE DB 'NEW HIGH SCORE!','$' ;text shown when the record is beaten               [V2]
+	TEXT_PAUSED DB 'PAUSED','$'				;text with the pause menu title                       [V2]
+	TEXT_PAUSED_CONTINUE DB 'Press P to continue','$' ;text with the continue message            [V2]
+	TEXT_PAUSED_MAIN_MENU DB 'Press E for main menu','$' ;text with the main menu message        [V2]
 	TEXT_GAME_OVER_TITLE DB 'GAME OVER', '$' ;text with the game over menu title
 	TEXT_GAME_OVER_PLAY_AGAIN DB 'Press R to play again', '$' ;text with the game over play again message
 	TEXT_GAME_OVER_MAIN_MENU DB 'Press E to exit to main menu', '$' ;text with the game over menu message
@@ -23,6 +30,7 @@ DATA SEGMENT PARA 'DATA'
 	TEXT_MAIN_MENU_EXIT DB 'EXIT GAME - E KEY', '$' ;text with the exit game message
 	TEXT_MAIN_MENU_MOVE DB 'A/D OR ARROWS - MOVE', '$' ;text with the movement controls
 	TEXT_MAIN_MENU_FIRE DB 'SPACE - FIRE', '$' 		;text with the fire control
+	TEXT_MAIN_MENU_PAUSE DB 'P - PAUSE', '$' 		;text with the pause control           [V2]
 
 	SHIP_ORIGINAL_X DW 98h					;X position of the ship on the beginning of a game (center)
 	SHIP_X DW 98h							;current X position (column) of the ship
@@ -30,6 +38,9 @@ DATA SEGMENT PARA 'DATA'
 	SHIP_WIDTH DW 10h						;ship width (16 pixels)
 	SHIP_HEIGHT DW 06h						;ship height (6 pixels)
 	SHIP_VELOCITY DW 06h					;how many pixels the ship moves per key press
+	LIVES DB 3								;how many lives the player has left                   [V2]
+	INVULNERABLE_TIMER DB 0					;frames left without taking damage after losing a life [V2]
+	NEW_HIGH_SCORE DB 0						;was the record beaten in the last game? (1 -> Yes)    [V2]
 
 	BULLET_X DW 00h							;X position of the player bullet
 	BULLET_Y DW 00h							;Y position of the player bullet
@@ -40,6 +51,7 @@ DATA SEGMENT PARA 'DATA'
 
 	ENEMY_BULLET_X DW 00h					;X position of the enemy bullet
 	ENEMY_BULLET_Y DW 00h					;Y position of the enemy bullet
+	ENEMY_BULLET_ORIGINAL_VELOCITY DW 04h	;velocity of the enemy bullet on the first wave       [V2]
 	ENEMY_BULLET_VELOCITY DW 04h			;vertical velocity of the enemy bullet (moves down)
 	ENEMY_BULLET_ACTIVE DB 0				;is the enemy bullet on screen? (1 -> Yes, 0 -> No)
 	SHOOTER_INDEX DW 00h					;index of the last enemy that fired
@@ -75,9 +87,11 @@ DATA SEGMENT PARA 'DATA'
 
 	SOUND_TIMER DB 0						;how many frames the current sound will still be playing
 	SOUND_SHOOT DW 03E2h					;frequency divisor for the shoot sound (1193180 / 1200 Hz)
-	SOUND_HIT DW 0BA7h						;frequency divisor for the enemy destroyed sound (1193180 / 400 Hz)
+	SOUND_HIT DW 05D3h						;frequency divisor for the enemy destroyed sound (1193180 / 800 Hz)
 	SOUND_WAVE DW 0255h						;frequency divisor for the wave cleared sound (1193180 / 2000 Hz)
-	SOUND_GAME_OVER DW 1F12h				;frequency divisor for the game over sound (1193180 / 150 Hz)
+	SOUND_GAME_OVER DW 0F89h				;frequency divisor for the game over sound (1193180 / 300 Hz)
+	SOUND_BOUNCE DW 052Eh					;frequency divisor for the formation bounce (1193180 / 900 Hz) [V2]
+	SOUND_LIFE_LOST DW 0952h				;frequency divisor for the life lost sound (1193180 / 500 Hz)  [V2]
 
 DATA ENDS
 
@@ -107,6 +121,9 @@ CODE SEGMENT PARA 'CODE'
 			CMP GAME_ACTIVE, 00h
 			JE SHOW_GAME_OVER
 
+			CMP GAME_PAUSED, 01h			;[V2] is the game paused?
+			JE SHOW_PAUSE_MENU
+
 			MOV AH, 2Ch 					;get system time
 			INT 21h							;CH = hour CL = minute DH = second DL = 1/100 seconds
 
@@ -128,6 +145,8 @@ CODE SEGMENT PARA 'CODE'
 
 			CALL UPDATE_SOUND				;turn off the speaker when the current sound ends
 
+			CALL UPDATE_INVULNERABILITY		;[V2] count down the blinking time after losing a life
+
 			CALL DRAW_SHIP					;draw the ship with the updated position
 
 			CALL DRAW_BULLETS				;draw the player and enemy bullets
@@ -144,6 +163,10 @@ CODE SEGMENT PARA 'CODE'
 
 			SHOW_MAIN_MENU:
 				CALL DRAW_MAIN_MENU
+				JMP CHECK_TIME
+
+			SHOW_PAUSE_MENU:				;[V2]
+				CALL DRAW_PAUSE_MENU
 				JMP CHECK_TIME
 
 			START_EXIT_PROCESS:
@@ -185,9 +208,19 @@ CODE SEGMENT PARA 'CODE'
 			CMP AL, ' '
 			JE FIRE_BULLET
 
+			;[V2] if it is 'p' or 'P' pause the game
+			CMP AL, 'p'
+			JE PAUSE_GAME
+			CMP AL, 'P'
+			JE PAUSE_GAME
+
 			JMP CHECK_NEXT_SHIP_KEY			;any other key is ignored
 
 		EXIT_SHIP_MOVEMENT:
+			RET
+
+		PAUSE_GAME:							;[V2]
+			MOV GAME_PAUSED, 01h			;the main loop will show the pause menu
 			RET
 
 		MOVE_SHIP_LEFT:
@@ -220,7 +253,10 @@ CODE SEGMENT PARA 'CODE'
 
 		FIRE_BULLET:
 			CMP BULLET_ACTIVE, 01h			;only one bullet can be on screen at a time
-			JE CHECK_NEXT_SHIP_KEY			;if there is already one, ignore the space bar
+			JNE CREATE_BULLET				;if there is none, create it
+			JMP CHECK_NEXT_SHIP_KEY			;if there is already one, ignore the space bar
+											;(JMP because CHECK_NEXT_SHIP_KEY is too far for a JE)
+		CREATE_BULLET:
 
 			MOV BULLET_ACTIVE, 01h
 
@@ -234,7 +270,7 @@ CODE SEGMENT PARA 'CODE'
 			MOV BULLET_Y, AX
 
 			MOV AX, SOUND_SHOOT				;play the shoot sound
-			MOV BL, 02h						;for 2 frames
+			MOV BL, 04h						;for 4 frames
 			CALL PLAY_SOUND
 			JMP CHECK_NEXT_SHIP_KEY
 
@@ -305,13 +341,19 @@ CODE SEGMENT PARA 'CODE'
 			MOV ENEMIES_ALIVE[SI], 00h		;the enemy is destroyed
 			MOV BULLET_ACTIVE, 00h			;the bullet disappears
 
-			CALL ADD_ENEMY_POINTS			;add 10 points to the score
+			;[V2] the top row (enemies 0 to 5) is worth 20 points, the bottom row 10 points
+			CMP SI, 06h						;is it an enemy of the bottom row?
+			JNL GIVE_ENEMY_POINTS			;if it is, only 10 points
+			CALL ADD_ENEMY_POINTS			;top row: 10 extra points
+			GIVE_ENEMY_POINTS:
+				CALL ADD_ENEMY_POINTS		;add 10 points to the score
 
 			MOV AX, SOUND_HIT				;play the enemy destroyed sound
-			MOV BL, 03h						;for 3 frames
+			MOV BL, 05h						;for 5 frames
 			CALL PLAY_SOUND
 
 			DEC ENEMIES_REMAINING			;one enemy less
+			CALL CHECK_FORMATION_SPEED_UP	;[V2] the last enemies move faster
 			CMP ENEMIES_REMAINING, 00h		;were all the enemies destroyed?
 			JNE EXIT_BULLET_MOVEMENT		;if not, continue the game
 			CALL START_NEXT_WAVE			;if they were, a new (faster) wave begins
@@ -355,6 +397,10 @@ CODE SEGMENT PARA 'CODE'
 			NEG ENEMY_VELOCITY_X			;reverse the horizontal velocity (ENEMY_VELOCITY_X = - ENEMY_VELOCITY_X)
 			MOV AX, ENEMY_DROP
 			ADD FORMATION_Y, AX				;the formation goes down a little each time it bounces
+
+			MOV AX, SOUND_BOUNCE			;[V2] play the bounce sound
+			MOV BL, 02h						;for 2 frames
+			CALL PLAY_SOUND
 
 ;		Check if any enemy that is still alive has reached the ship line (ENEMY_Y + ENEMY_HEIGHT > SHIP_Y)
 		CHECK_ENEMIES_REACHED_BOTTOM:
@@ -429,6 +475,10 @@ CODE SEGMENT PARA 'CODE'
 			CMP ENEMY_BULLET_Y, AX
 			JG DEACTIVATE_ENEMY_BULLET
 
+;			[V2] While the ship is blinking (invulnerable) the bullet can't hit it
+			CMP INVULNERABLE_TIMER, 00h
+			JNE EXIT_ENEMY_BULLET_MOVEMENT
+
 ;			Check if the enemy bullet is colliding with the ship
 			;maxx1 > minx2 && minx1 < maxx2 && maxy1 > miny2 && miny1 < maxy2
 			;ENEMY_BULLET_X + BULLET_WIDTH > SHIP_X && ENEMY_BULLET_X < SHIP_X + SHIP_WIDTH
@@ -455,7 +505,7 @@ CODE SEGMENT PARA 'CODE'
 			JNL EXIT_ENEMY_BULLET_MOVEMENT	;if there's no collision exit the procedure
 
 ;			If it reaches this point, the ship was hit
-			CALL TRIGGER_GAME_OVER
+			CALL LOSE_LIFE					;[V2] lose one life (game over only if there are no lives left)
 			RET
 
 		DEACTIVATE_ENEMY_BULLET:
@@ -508,6 +558,7 @@ CODE SEGMENT PARA 'CODE'
 		JGE CONTINUE_NEXT_WAVE
 		INC WAVE_NUMBER						;next wave
 		INC ENEMY_SPEED						;the enemies move one pixel faster
+		INC ENEMY_BULLET_VELOCITY			;[V2] the enemy bullet falls one pixel faster
 
 		CONTINUE_NEXT_WAVE:
 			CALL UPDATE_TEXT_WAVE			;update the text of the wave
@@ -562,7 +613,14 @@ CODE SEGMENT PARA 'CODE'
 		MOV WAVE_NUMBER, 01h				;back to the first wave
 		MOV AX, ENEMY_ORIGINAL_SPEED
 		MOV ENEMY_SPEED, AX					;with the original speed
+		MOV AX, ENEMY_BULLET_ORIGINAL_VELOCITY
+		MOV ENEMY_BULLET_VELOCITY, AX		;[V2] and the original enemy bullet speed
 		CALL UPDATE_TEXT_WAVE
+
+		MOV LIVES, 03h						;[V2] back to 3 lives
+		CALL UPDATE_TEXT_LIVES
+		MOV INVULNERABLE_TIMER, 00h			;[V2] the ship is not blinking
+		MOV GAME_PAUSED, 00h				;[V2] the game is not paused
 
 		CALL RESET_ENEMIES					;all the enemies come back
 
@@ -578,10 +636,11 @@ CODE SEGMENT PARA 'CODE'
 		JE EXIT_TRIGGER_GAME_OVER			;if it is, don't do it again
 
 		MOV GAME_ACTIVE, 00h				;stops the game
+		CALL UPDATE_HIGH_SCORE				;[V2] check if the score is a new record
 
 		MOV AX, SOUND_GAME_OVER				;turn on the speaker with a low sound
 		CALL SPEAKER_ON
-		MOV BL, 08h							;wait 8 clock ticks (about half a second)
+		MOV BL, 0Ch							;wait 12 clock ticks (about 2/3 of a second)
 		CALL WAIT_TICKS
 		MOV SOUND_TIMER, 00h
 		CALL SPEAKER_OFF					;turn off the speaker
@@ -621,6 +680,16 @@ CODE SEGMENT PARA 'CODE'
 
 
 	DRAW_SHIP PROC NEAR						;draw the ship (a body and a cannon on top)
+
+;		[V2] While the ship is invulnerable it blinks: 2 frames visible, 2 frames hidden
+		CMP INVULNERABLE_TIMER, 00h			;is the ship invulnerable?
+		JE DRAW_SHIP_BODY					;if not, always draw it
+		MOV AL, INVULNERABLE_TIMER
+		AND AL, 02h							;keep only bit 1 (it changes every 2 frames)
+		JZ DRAW_SHIP_BODY					;bit 1 = 0 -> draw the ship this frame
+		RET									;bit 1 = 1 -> don't draw it (it looks like blinking)
+
+		DRAW_SHIP_BODY:
 
 ;		Draw the body of the ship
 		MOV AX, SHIP_X
@@ -781,6 +850,17 @@ CODE SEGMENT PARA 'CODE'
 		MOV AH, 09h							;write string to standart output
 		LEA DX, TEXT_WAVE					;give DX a pointer to the string text TEXT_WAVE
 		INT 21h								;print the string
+
+;		[V2] Draw the lives left (in the middle)
+		MOV AH, 02h							;set cursor position
+		MOV BH, 00h							;set page number
+		MOV DH, 01h							;set row
+		MOV DL, 0Fh							;set column
+		INT 10h								;bios interrupt
+
+		MOV AH, 09h							;write string to standart output
+		LEA DX, TEXT_LIVES					;give DX a pointer to the string text TEXT_LIVES
+		INT 21h								;print the string
 		RET
 	DRAW_UI ENDP
 
@@ -798,6 +878,15 @@ CODE SEGMENT PARA 'CODE'
 
 		RET
 	UPDATE_TEXT_WAVE ENDP
+
+
+	UPDATE_TEXT_LIVES PROC NEAR				;[V2] same idea as UPDATE_TEXT_WAVE
+		XOR AX, AX
+		MOV AL, LIVES						;given, for example that lives -> 2 => AL, 2
+		ADD AL, 30h							;AL, '2' (number to ASCII)
+		MOV (TEXT_LIVES + 7), AL			;position 7 is the digit of the lives
+		RET
+	UPDATE_TEXT_LIVES ENDP
 
 
 	DRAW_GAME_OVER_MENU PROC NEAR			;draw the game over menu
@@ -836,10 +925,36 @@ CODE SEGMENT PARA 'CODE'
 		LEA DX, TEXT_WAVE					;give DX a pointer
 		INT 21h								;print the string
 
-;		Show the play again message
+;		[V2] Show the high score of the session
 		MOV AH, 02h							;set cursor position
 		MOV BH, 00h							;set page number
 		MOV DH, 0Ah							;set row
+		MOV DL, 04h							;set column
+		INT 10h								;bios interrupt
+
+		MOV AH, 09h							;write string to standart output
+		LEA DX, TEXT_HIGH_SCORE				;give DX a pointer
+		INT 21h								;print the string
+
+;		[V2] If the record was beaten, show the new high score message
+		CMP NEW_HIGH_SCORE, 01h
+		JNE SHOW_PLAY_AGAIN_MESSAGE			;if not, skip the message
+
+		MOV AH, 02h							;set cursor position
+		MOV BH, 00h							;set page number
+		MOV DH, 0Ch							;set row
+		MOV DL, 04h							;set column
+		INT 10h								;bios interrupt
+
+		MOV AH, 09h							;write string to standart output
+		LEA DX, TEXT_NEW_HIGH_SCORE			;give DX a pointer
+		INT 21h								;print the string
+
+;		Show the play again message
+		SHOW_PLAY_AGAIN_MESSAGE:
+		MOV AH, 02h							;set cursor position
+		MOV BH, 00h							;set page number
+		MOV DH, 0Eh							;set row
 		MOV DL, 04h							;set column
 		INT 10h								;bios interrupt
 
@@ -850,7 +965,7 @@ CODE SEGMENT PARA 'CODE'
 ;		Show the main menu message
 		MOV AH, 02h							;set cursor position
 		MOV BH, 00h							;set page number
-		MOV DH, 0Ch							;set row
+		MOV DH, 10h							;set row
 		MOV DL, 04h							;set column
 		INT 10h								;bios interrupt
 
@@ -905,6 +1020,17 @@ CODE SEGMENT PARA 'CODE'
 		LEA DX, TEXT_MAIN_MENU_TITLE		;give DX a pointer
 		INT 21h								;print the string
 
+;		[V2] Shows the high score of the session
+		MOV AH, 02h							;set cursor position
+		MOV BH, 00h							;set page number
+		MOV DH, 06h							;set row
+		MOV DL, 0Dh							;set column (centered: (40 - 14) / 2 = 13)
+		INT 10h								;bios interrupt
+
+		MOV AH, 09h							;write string to standart output
+		LEA DX, TEXT_HIGH_SCORE				;give DX a pointer
+		INT 21h								;print the string
+
 ;		Shows the start game message
 		MOV AH, 02h							;set cursor position
 		MOV BH, 00h							;set page number
@@ -949,6 +1075,17 @@ CODE SEGMENT PARA 'CODE'
 		LEA DX, TEXT_MAIN_MENU_FIRE			;give DX a pointer
 		INT 21h								;print the string
 
+;		[V2] Shows the pause control
+		MOV AH, 02h							;set cursor position
+		MOV BH, 00h							;set page number
+		MOV DH, 12h							;set row
+		MOV DL, 04h							;set column
+		INT 10h								;bios interrupt
+
+		MOV AH, 09h							;write string to standart output
+		LEA DX, TEXT_MAIN_MENU_PAUSE		;give DX a pointer
+		INT 21h								;print the string
+
 ;		Remove old keys so they don't choose an option by accident
 		CALL FLUSH_KEYBOARD_BUFFER
 
@@ -980,6 +1117,164 @@ CODE SEGMENT PARA 'CODE'
 			RET
 
 	DRAW_MAIN_MENU ENDP
+
+
+	DRAW_PAUSE_MENU PROC NEAR				;[V2] show the pause menu over the frozen game
+		CALL SPEAKER_OFF					;no sound while paused
+		MOV SOUND_TIMER, 00h
+
+;		We don't clear the screen, so the game stays visible behind the text
+;		Shows the pause title
+		MOV AH, 02h							;set cursor position
+		MOV BH, 00h							;set page number
+		MOV DH, 0Ah							;set row
+		MOV DL, 11h							;set column (centered: (40 - 6) / 2 = 17)
+		INT 10h								;bios interrupt
+
+		MOV AH, 09h							;write string to standart output
+		LEA DX, TEXT_PAUSED					;give DX a pointer
+		INT 21h								;print the string
+
+;		Shows the continue message
+		MOV AH, 02h							;set cursor position
+		MOV BH, 00h							;set page number
+		MOV DH, 0Ch							;set row
+		MOV DL, 0Ah							;set column
+		INT 10h								;bios interrupt
+
+		MOV AH, 09h							;write string to standart output
+		LEA DX, TEXT_PAUSED_CONTINUE		;give DX a pointer
+		INT 21h								;print the string
+
+;		Shows the main menu message
+		MOV AH, 02h							;set cursor position
+		MOV BH, 00h							;set page number
+		MOV DH, 0Eh							;set row
+		MOV DL, 0Ah							;set column
+		INT 10h								;bios interrupt
+
+		MOV AH, 09h							;write string to standart output
+		LEA DX, TEXT_PAUSED_MAIN_MENU		;give DX a pointer
+		INT 21h								;print the string
+
+;		Remove old keys so they don't choose an option by accident
+		CALL FLUSH_KEYBOARD_BUFFER
+
+		PAUSE_MENU_WAIT_FOR_KEY:
+;		Waits for a key press
+			MOV AH, 00h
+			INT 16h
+
+;		If the key is either 'P' or 'p', continue the game
+			CMP AL, 'P'
+			JE CONTINUE_GAME
+			CMP AL, 'p'
+			JE CONTINUE_GAME
+
+;		If the key is either 'E' or 'e', exit to main menu
+			CMP AL, 'E'
+			JE PAUSE_EXIT_TO_MAIN_MENU
+			CMP AL, 'e'
+			JE PAUSE_EXIT_TO_MAIN_MENU
+			JMP PAUSE_MENU_WAIT_FOR_KEY		;any other key is ignored
+
+		CONTINUE_GAME:
+			MOV GAME_PAUSED, 00h			;the main loop continues the game
+			RET
+
+		PAUSE_EXIT_TO_MAIN_MENU:
+			MOV GAME_PAUSED, 00h
+			MOV CURRENT_SCENE, 00h			;go back to the main menu
+			RET
+	DRAW_PAUSE_MENU ENDP
+
+
+	LOSE_LIFE PROC NEAR						;[V2] the ship was hit by an enemy bullet
+		DEC LIVES							;one life less
+		CALL UPDATE_TEXT_LIVES				;update the text of the lives
+		MOV ENEMY_BULLET_ACTIVE, 00h		;the bullet that hit the ship disappears
+
+		CMP LIVES, 00h						;are there lives left?
+		JNE RESPAWN_SHIP					;if there are, the ship comes back
+		CALL TRIGGER_GAME_OVER				;if not, the game is over
+		RET
+
+		RESPAWN_SHIP:
+			MOV AX, SOUND_LIFE_LOST			;turn on the speaker with the life lost sound
+			CALL SPEAKER_ON
+			MOV BL, 05h						;wait 5 clock ticks (about 1/4 of a second)
+			CALL WAIT_TICKS
+			MOV SOUND_TIMER, 00h
+			CALL SPEAKER_OFF				;turn off the speaker
+
+			MOV AX, SHIP_ORIGINAL_X
+			MOV SHIP_X, AX					;the ship goes back to the center
+			MOV BULLET_ACTIVE, 00h			;remove the player bullet
+			MOV INVULNERABLE_TIMER, 28h		;the ship blinks and can't be hit for 40 frames (about 2 seconds)
+			RET
+	LOSE_LIFE ENDP
+
+
+	UPDATE_INVULNERABILITY PROC NEAR		;[V2] called once per frame, counts down the blinking time
+		CMP INVULNERABLE_TIMER, 00h			;is the ship invulnerable?
+		JE EXIT_UPDATE_INVULNERABILITY		;if not, there's nothing to do
+		DEC INVULNERABLE_TIMER				;one frame less
+
+		EXIT_UPDATE_INVULNERABILITY:
+			RET
+	UPDATE_INVULNERABILITY ENDP
+
+
+	CHECK_FORMATION_SPEED_UP PROC NEAR		;[V2] when only 3 or 1 enemies are left, they move faster
+		CMP ENEMIES_REMAINING, 03h
+		JE SPEED_UP_FORMATION
+		CMP ENEMIES_REMAINING, 01h
+		JE SPEED_UP_FORMATION
+		RET
+
+		SPEED_UP_FORMATION:
+			;the velocity can be positive (right) or negative (left), so we add 1 to its size keeping the sign
+			CMP ENEMY_VELOCITY_X, 00h
+			JL SPEED_UP_TO_THE_LEFT			;if it is negative, the formation goes to the left
+			INC ENEMY_VELOCITY_X			;going right: 2 -> 3
+			RET
+
+			SPEED_UP_TO_THE_LEFT:
+				DEC ENEMY_VELOCITY_X		;going left: -2 -> -3
+				RET
+	CHECK_FORMATION_SPEED_UP ENDP
+
+
+	UPDATE_HIGH_SCORE PROC NEAR				;[V2] if the score is bigger than the high score, copy it
+		;both numbers are ASCII text with 4 digits, so we compare them digit by digit from the left
+		;(the first different digit decides which number is bigger, like in a dictionary)
+		;score digits are at positions 7 to 10, high score digits at positions 10 to 13 (3 more)
+		MOV NEW_HIGH_SCORE, 00h
+		MOV SI, 07h							;start with the first digit of the score
+
+		COMPARE_NEXT_DIGIT:
+			MOV AL, TEXT_SCORE[SI]
+			CMP AL, TEXT_HIGH_SCORE[SI+3]	;compare with the same digit of the high score
+			JG SAVE_NEW_HIGH_SCORE			;this digit is bigger -> new record
+			JL EXIT_UPDATE_HIGH_SCORE		;this digit is smaller -> not a record
+			INC SI							;they are equal, check the next digit
+			CMP SI, 0Ah						;position 10 is the last digit of the score
+			JNG COMPARE_NEXT_DIGIT
+			RET								;all the digits are equal -> not a new record
+
+		SAVE_NEW_HIGH_SCORE:
+			MOV NEW_HIGH_SCORE, 01h
+			MOV SI, 07h						;copy the 4 digits of the score to the high score
+			COPY_NEXT_DIGIT:
+				MOV AL, TEXT_SCORE[SI]
+				MOV TEXT_HIGH_SCORE[SI+3], AL
+				INC SI
+				CMP SI, 0Ah
+				JNG COPY_NEXT_DIGIT
+
+		EXIT_UPDATE_HIGH_SCORE:
+			RET
+	UPDATE_HIGH_SCORE ENDP
 
 
 	FLUSH_KEYBOARD_BUFFER PROC NEAR			;read and throw away all the keys waiting in the keyboard buffer
