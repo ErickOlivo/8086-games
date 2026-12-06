@@ -87,3 +87,7 @@ Pixel drawing (`INT 10h`, `0Ch`), keyboard input (`INT 16h`), timing with the sy
 ## Pong (`pong.asm`)
 
 Two paddles, single player vs AI (`S`) or two players (`M`). Left paddle `W`/`S`, right paddle `O`/`L`. First to 5 points wins.
+
+| Main menu | Gameplay |
+|-----------|----------|
+| ![Pong main menu](screenshots/pong_menu.png) | ![Pong gameplay](screenshots/pong_gameplay.png) |
